@@ -61,3 +61,52 @@ nvcc -arch=sm_52 -O3 -o mastermind_cuda_linux kernel.cu
 # CPU programs
 g++ -O3 -std=c++17 treeGenFixedWeights.cpp   -o treeGenFixedWeights_linux
 g++ -O3 -std=c++17 treeGenStageWeights.cpp   -o treeGenStageWeights_linux
+```
+
+---
+
+## One-step estimated-cost heuristic (`treeGenCostTable.cpp`)
+
+`treeGenCostTable.cpp` is a different **one-step** heuristic. It sees exactly what the weighted entropy sees (the 14 class sizes a guess produces on the remaining codes; no look-ahead, no search, not even the turn number) but scores it differently:
+
+    score(guess) = sum over the 13 non-winning feedback classes i of COST[i][n_i]      -> play the LOWEST score
+
+`COST[i][m]` is an estimate of the total number of guesses still needed to finish a class of `m` codes that answered feedback `i`: 1 for one code, 3 for two, a small table for 3 to 10 codes, and `m * (b + a * ln m)` above that. Ties go to a still-possible code, then to the lowest index, as in the entropy programs. The first guess is not forced: the rule picks 1123 by itself.
+
+| One-step heuristic | Fitted numbers | Total guesses | Average | Longest game |
+|--------------------|---------------:|--------------:|--------:|-------------:|
+| Weighted entropy, fixed weights (`treeGenFixedWeights.cpp`) | 14 | 5646 | 4.3565 | 5 |
+| Weighted entropy, stage weights (`treeGenStageWeights.cpp`) | 70 | 5636 | 4.3488 | 6 |
+| Estimated cost, `--simple` formula | 14 | 5638 | 4.3503 | 6 |
+| Estimated cost, table (default) | 47 | **5625** | **4.3403** | 6 |
+
+5625 is the proven optimum for this game (Koyama & Lai, 1993), so the default table plays an optimal strategy.
+
+```bash
+g++ -O3 -std=c++17 treeGenCostTable.cpp -o treeGenCostTable_linux
+./treeGenCostTable_linux                 # all 1296 games with the table
+./treeGenCostTable_linux --simple        # the 14-number formula
+./treeGenCostTable_linux --quiet --first 1122   # summary only, another first guess
+```
+
+### Where the numbers come from, and what that implies
+
+The table is **fitted to this game**. An exact solver gives the optimal cost of every position; a linear program then looks for table values under which the one-step rule picks an optimal guess at every position it reaches, using as few per-feedback exceptions as it can; finally the values are rounded while keeping a gap of at least 0.03 between the chosen guess and the next-best score. So the table is an optimal strategy compressed into a scoring rule. That is the same kind of tuning as the stage weights (optimised on these same 1296 games), taken to its limit, and it is not a rule derived from first principles.
+
+Forcing other first guesses, which none of the four heuristics was tuned on, shows the difference between "tuned for the benchmark" and "better in general":
+
+| First guess | Optimum | Entropy, 70 stage weights | Entropy, 14 fixed weights | Cost table | Cost `--simple` |
+|-------------|--------:|--------------------------:|--------------------------:|-----------:|----------------:|
+| 1123 (benchmark) | 5625 | 5636 | 5646 | **5625** | 5638 |
+| 1122 | 5702 | 5746 | 5756 | 5732 | 5743 |
+| 1234 | 5673 | 5729 | 5722 | 5716 | 5722 |
+| 1112 | 5791 | 5836 | 5824 | 5819 | 5826 |
+| 1111 | not computed | 6372 | 6352 | 6395 | 6356 |
+
+Away from 1123 the four are within about 40 guesses of each other over the four other openings together: the table is slightly ahead after 1122, 1234 and 1112 and behind after 1111. There the entropy weights never need more than 6 guesses, while the table needs 7 for some codes after 1111 and the `--simple` formula after 1234 and 1111.
+
+(Optimum: exact search limited to 6 guesses. Entropy columns: the two entropy programs with the first guess forced and the game-length cap raised.)
+
+### `treeGenLookahead.cpp` (a depth search, kept for reference)
+
+This one is **not** a one-step heuristic. It takes the untuned estimate `m * (1 + 0.5 * ln m)` and adds a beam look-ahead: 5629 at depth 2 (beam 40), 5626 at depth 3 (beam 50), 5625 at depth 3 (beam 90). Used one-step, that untuned estimate scores 5678.
