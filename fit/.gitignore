@@ -1,0 +1,5 @@
+# build products and caches of the fitting pipeline
+nodeserver
+nodes/
+fbzob.bin
+table.txt
